@@ -3,9 +3,9 @@ import streamlit as st
 import streamlit.components.v1 as components
 import requests
 import html
-import json
+import time
 from html.parser import HTMLParser
-from datetime import datetime
+from pathlib import Path
 from streamlit_autorefresh import st_autorefresh
 
 # ---------------- PAGE CONFIG ----------------
@@ -15,9 +15,11 @@ st.set_page_config(
     layout="centered"
 )
 
-# ---------------- FIREBASE CONFIG ----------------
+# ---------------- CONFIG ----------------
 API_KEY = st.secrets["FIREBASE_API_KEY"]
 DB_URL = st.secrets["FIREBASE_DATABASE_URL"].rstrip("/")
+CLOUD_NAME = st.secrets["CLOUDINARY_CLOUD_NAME"]
+UPLOAD_PRESET = st.secrets["CLOUDINARY_UPLOAD_PRESET"]
 
 
 # ---------------- MESSAGE CLEANER ----------------
@@ -40,17 +42,16 @@ class PlainTextParser(HTMLParser):
 
 
 def clean_message_text(value):
-
-    raw_text = str(value or "")
+    raw = str(value or "")
 
     for _ in range(3):
-        decoded = html.unescape(raw_text)
-        if decoded == raw_text:
+        decoded = html.unescape(raw)
+        if decoded == raw:
             break
-        raw_text = decoded
+        raw = decoded
 
     parser = PlainTextParser()
-    parser.feed(raw_text)
+    parser.feed(raw)
     parser.close()
 
     return "".join(parser.parts).strip()
@@ -71,7 +72,7 @@ def firebase_auth(endpoint, email, password):
             "password": password,
             "returnSecureToken": True
         },
-        timeout=15
+        timeout=20
     )
 
     data = response.json()
@@ -79,7 +80,10 @@ def firebase_auth(endpoint, email, password):
     if response.status_code == 200:
         return data
 
-    error = data.get("error", {}).get("message", "Unknown error")
+    error = data.get("error", {}).get(
+        "message", "Authentication failed"
+    )
+
     raise Exception(error)
 
 
@@ -90,7 +94,7 @@ def db_request(method, path, token, **kwargs):
         method,
         f"{DB_URL}/{path}.json",
         params={"auth": token},
-        timeout=15,
+        timeout=20,
         **kwargs
     )
 
@@ -99,41 +103,162 @@ def db_request(method, path, token, **kwargs):
     return response.json() if response.content else None
 
 
+# ---------------- GET MESSAGES ----------------
 def get_messages(token):
-    return db_request("GET", "messages", token) or {}
+
+    data = db_request(
+        "GET",
+        "messages",
+        token
+    )
+
+    return data if isinstance(data, dict) else {}
 
 
 # ---------------- SEND MESSAGE ----------------
-def send_message(token, uid, name, message, reply_to=None):
+def send_message(
+    token,
+    uid,
+    name,
+    message,
+    reply_to=None,
+    media=None
+):
 
     payload = {
         "uid": uid,
         "name": name,
-        "message": message,
-        "timestamp": int(datetime.now().timestamp() * 1000)
+        "message": message or "",
+        "timestamp": int(time.time() * 1000),
+        "reactions": {},
+        "read_by": {
+            uid: True
+        }
     }
 
     if reply_to:
         payload["reply_to"] = {
+            "id": reply_to.get("id", ""),
             "name": reply_to.get("name", "User"),
             "message": reply_to.get("message", "")
         }
 
-    db_request("POST", "messages", token, json=payload)
+    if media:
+        payload["media"] = media
+
+    db_request(
+        "POST",
+        "messages",
+        token,
+        json=payload
+    )
 
 
-# ---------------- REPLY FUNCTIONS ----------------
-def choose_reply(message_id, msg):
+# ---------------- UPDATE MESSAGE ----------------
+def update_message(token, message_id, data):
 
-    st.session_state.reply_to = {
-        "id": message_id,
-        "name": str(msg.get("name", "User")),
-        "message": str(msg.get("message", ""))
-    }
+    db_request(
+        "PATCH",
+        f"messages/{message_id}",
+        token,
+        json=data
+    )
 
 
-def cancel_reply():
-    st.session_state.reply_to = None
+# ---------------- DELETE MESSAGE ----------------
+def delete_message(token, message_id):
+
+    db_request(
+        "DELETE",
+        f"messages/{message_id}",
+        token
+    )
+
+
+# ---------------- TYPING STATUS ----------------
+def set_typing(token, uid, name, typing):
+
+    if typing:
+
+        payload = {
+            "name": name,
+            "timestamp": int(time.time() * 1000)
+        }
+
+        db_request(
+            "PUT",
+            f"typing/{uid}",
+            token,
+            json=payload
+        )
+
+    else:
+
+        db_request(
+            "DELETE",
+            f"typing/{uid}",
+            token
+        )
+
+
+def get_typing_users(token, current_uid):
+
+    data = db_request(
+        "GET",
+        "typing",
+        token
+    ) or {}
+
+    now = int(time.time() * 1000)
+    users = []
+
+    if isinstance(data, dict):
+
+        for uid, value in data.items():
+
+            if uid == current_uid:
+                continue
+
+            if not isinstance(value, dict):
+                continue
+
+            timestamp = int(value.get("timestamp", 0))
+
+            if now - timestamp < 5000:
+                users.append(
+                    value.get("name", "Someone")
+                )
+
+    return users
+
+
+# ---------------- READ STATUS ----------------
+def mark_messages_read(token, messages, uid):
+
+    for message_id, message in messages.items():
+
+        if not isinstance(message, dict):
+            continue
+
+        if message.get("uid") == uid:
+            continue
+
+        read_by = message.get("read_by", {})
+
+        if not isinstance(read_by, dict):
+            read_by = {}
+
+        if not read_by.get(uid):
+
+            update_message(
+                token,
+                message_id,
+                {
+                    "read_by": {
+                        uid: True
+                    }
+                }
+            )
 
 
 # ---------------- SESSION STATE ----------------
@@ -143,8 +268,22 @@ if "user" not in st.session_state:
 if "reply_to" not in st.session_state:
     st.session_state.reply_to = None
 
+if "last_action_id" not in st.session_state:
+    st.session_state.last_action_id = None
 
-# ---------------- CSS DESIGN ----------------
+
+# ---------------- CUSTOM COMPONENT ----------------
+chat_component = components.declare_component(
+    "talkspace_chat",
+    path=str(
+        Path(__file__).parent /
+        "components" /
+        "chat"
+    )
+)
+
+
+# ---------------- CSS ----------------
 st.markdown("""
 <style>
 
@@ -284,28 +423,6 @@ div[data-testid="stForm"] {
     font-size: 13px;
 }
 
-.reply-quote {
-    border-left: 4px solid #075eaa;
-    background: #164f86;
-    padding: 8px 10px;
-    border-radius: 7px;
-    margin-bottom: 7px;
-}
-
-.reply-quote-name {
-    color: #ffffff !important;
-    font-size: 12px;
-    font-weight: 800;
-    margin-bottom: 3px;
-}
-
-.reply-quote-text {
-    color: #ffffff !important;
-    font-size: 13px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
 .reply-compose-preview {
     background: #164f86;
     border-left: 5px solid #0b2f52;
@@ -329,31 +446,18 @@ div[data-testid="stForm"] {
     overflow-wrap: anywhere;
 }
 
-.empty-chat {
-    text-align: center;
-    margin: 70px auto;
-    color: #54656f;
+/* Hide Streamlit status indicator */
+[data-testid="stStatusWidget"] {
+    display: none !important;
 }
 
-[data-testid="stChatInput"] {
-    background: #f0f2f5;
-    padding: 10px;
-    border-radius: 0 0 12px 12px;
-}
-
-[data-testid="stChatInput"] textarea {
-    background: #ffffff !important;
-    color: #111b21 !important;
-    border: 1px solid #d9dfe3 !important;
-    border-radius: 25px !important;
-    padding: 12px 15px !important;
-}
-
-[data-testid="stChatInput"] textarea::placeholder {
-    color: #8696a0 !important;
+/* Avoid unnecessary loading animations */
+.stApp {
+    transition: none !important;
 }
 
 @media(max-width: 600px) {
+
     .main .block-container {
         padding: 8px;
     }
@@ -373,13 +477,16 @@ div[data-testid="stForm"] {
     .brand-title {
         font-size: 34px;
     }
+
 }
 
 </style>
 """, unsafe_allow_html=True)
 
 
-# ---------------- LOGIN / SIGNUP ----------------
+# ==================================================
+# LOGIN / SIGNUP
+# ==================================================
 if st.session_state.user is None:
 
     st.html("""
@@ -440,18 +547,17 @@ if st.session_state.user is None:
 
                 try:
 
-                    if choice == "Sign Up":
-                        result = firebase_auth(
-                            "signUp",
-                            email.strip(),
-                            password
-                        )
-                    else:
-                        result = firebase_auth(
-                            "signInWithPassword",
-                            email.strip(),
-                            password
-                        )
+                    endpoint = (
+                        "signUp"
+                        if choice == "Sign Up"
+                        else "signInWithPassword"
+                    )
+
+                    result = firebase_auth(
+                        endpoint,
+                        email.strip(),
+                        password
+                    )
 
                     st.session_state.user = {
                         "uid": result["localId"],
@@ -471,18 +577,20 @@ if st.session_state.user is None:
 
     st.html("""
     <div class="login-info">
-        🔒 Secure Login · 💚 Stay Connected<br><br>
+        🔒 Secure Login · 💚 Stay Connected
+        <br><br>
         © 2026 TalkSpace
     </div>
     """)
 
 
-# ---------------- CHAT SCREEN ----------------
+# ==================================================
+# CHAT SCREEN
+# ==================================================
 else:
 
     user = st.session_state.user
 
-    # ---------------- NAVBAR ----------------
     safe_username = html.escape(user["name"])
 
     st.html(f"""
@@ -494,10 +602,7 @@ else:
                 <div class="nav-status">● Online · Public Group</div>
             </div>
         </div>
-
-        <div class="nav-right">
-            👤 {safe_username}
-        </div>
+        <div class="nav-right">👤 {safe_username}</div>
     </div>
     """)
 
@@ -507,320 +612,227 @@ else:
         st.caption("Welcome to your conversation")
 
     with col2:
+
         if st.button("Logout", use_container_width=True):
+
+            try:
+                set_typing(
+                    user["token"],
+                    user["uid"],
+                    user["name"],
+                    False
+                )
+            except Exception:
+                pass
+
             st.session_state.user = None
             st.session_state.reply_to = None
+            st.session_state.last_action_id = None
+
             st.rerun()
 
     # ---------------- AUTO REFRESH ----------------
-    st_autorefresh(interval=3000, key="talkspace_refresh")
+    st_autorefresh(
+        interval=5000,
+        key="talkspace_refresh"
+    )
 
-    # ---------------- LOAD MESSAGES ----------------
+    # ---------------- LOAD CHAT ----------------
     try:
 
         messages = get_messages(user["token"])
 
-        if messages:
-
-            sorted_messages = sorted(
-                messages.items(),
-                key=lambda item: (
-                    item[1].get("timestamp", 0)
-                    if isinstance(item[1], dict)
-                    else 0
-                )
+        # Read status
+        try:
+            mark_messages_read(
+                user["token"],
+                messages,
+                user["uid"]
             )
+        except Exception:
+            pass
 
-            # Create safe HTML message list
-            message_blocks = []
+        typing_users = get_typing_users(
+            user["token"],
+            user["uid"]
+        )
 
-            for message_id, msg in sorted_messages:
+        # ---------------- CUSTOM COMPONENT ----------------
+        result = chat_component(
+            messages=messages,
+            current_uid=user["uid"],
+            current_name=user["name"],
+            cloud_name=CLOUD_NAME,
+            upload_preset=UPLOAD_PRESET,
+            typing_users=typing_users,
+            key="talkspace_chat_component"
+        )
 
-                if not isinstance(msg, dict):
-                    continue
+        # ---------------- COMPONENT ACTIONS ----------------
+        if isinstance(result, dict):
 
-                is_me = msg.get("uid") == user["uid"]
+            action_id = result.get("action_id")
 
-                side_class = "mine" if is_me else "theirs"
+            if action_id and action_id != st.session_state.last_action_id:
 
-                sender = html.escape(
-                    str(msg.get("name", "User"))
-                )
+                st.session_state.last_action_id = action_id
 
-                message_text = html.escape(
-                    clean_message_text(msg.get("message", ""))
-                )
+                action = result.get("action")
 
-                timestamp = msg.get("timestamp", 0)
+                if action == "send":
 
-                try:
-                    time_text = datetime.fromtimestamp(
-                        timestamp / 1000
-                    ).strftime("%I:%M %p")
-                except (ValueError, TypeError, OSError):
-                    time_text = ""
-
-                reply_html = ""
-
-                original = msg.get("reply_to")
-
-                if isinstance(original, dict):
-
-                    quoted_name = html.escape(
-                        str(original.get("name", "User"))
+                    message = clean_message_text(
+                        result.get("message", "")
                     )
 
-                    quoted_message = html.escape(
-                        clean_message_text(
-                            original.get("message", "")
+                    if message:
+
+                        send_message(
+                            user["token"],
+                            user["uid"],
+                            user["name"],
+                            message,
+                            st.session_state.reply_to
                         )
+
+                        st.session_state.reply_to = None
+
+                        set_typing(
+                            user["token"],
+                            user["uid"],
+                            user["name"],
+                            False
+                        )
+
+                        st.rerun()
+
+                elif action == "reply":
+
+                    message_id = result.get("message_id")
+                    selected = messages.get(message_id)
+
+                    if isinstance(selected, dict):
+
+                        st.session_state.reply_to = {
+                            "id": message_id,
+                            "name": selected.get("name", "User"),
+                            "message": selected.get("message", "")
+                        }
+
+                        st.rerun()
+
+                elif action == "media":
+
+                    media = result.get("media", {})
+
+                    if isinstance(media, dict) and media.get("url"):
+
+                        send_message(
+                            user["token"],
+                            user["uid"],
+                            user["name"],
+                            result.get("caption", ""),
+                            st.session_state.reply_to,
+                            media
+                        )
+
+                        st.session_state.reply_to = None
+                        st.rerun()
+
+                elif action == "react":
+
+                    message_id = result.get("message_id")
+                    emoji = result.get("emoji")
+                    selected = messages.get(message_id, {})
+
+                    if (
+                        isinstance(selected, dict)
+                        and message_id
+                        and emoji
+                    ):
+
+                        update_message(
+                            user["token"],
+                            message_id,
+                            {
+                                "reactions": {
+                                    user["uid"]: emoji
+                                }
+                            }
+                        )
+
+                        st.rerun()
+
+                elif action == "delete":
+
+                    message_id = result.get("message_id")
+                    selected = messages.get(message_id, {})
+
+                    if (
+                        isinstance(selected, dict)
+                        and selected.get("uid") == user["uid"]
+                    ):
+
+                        delete_message(
+                            user["token"],
+                            message_id
+                        )
+
+                        st.rerun()
+
+                elif action == "edit":
+
+                    message_id = result.get("message_id")
+
+                    new_message = clean_message_text(
+                        result.get("message", "")
                     )
 
-                    reply_html = f"""
-                    <div class="reply-quote">
-                        <div class="reply-quote-name">{quoted_name}</div>
-                        <div class="reply-quote-text">{quoted_message}</div>
-                    </div>
-                    """
+                    selected = messages.get(message_id, {})
 
-                sender_html = (
-                    ""
-                    if is_me
-                    else f'<div class="sender">{sender}</div>'
-                )
+                    if (
+                        isinstance(selected, dict)
+                        and selected.get("uid") == user["uid"]
+                        and new_message
+                    ):
 
-                # The reply button is positioned beside the bubble
-                message_blocks.append(f"""
-                <div class="message-row {side_class}">
-                    <div class="message-wrap">
-                        <div class="message">
-                            {sender_html}
-                            {reply_html}
-                            <div class="message-text">{message_text}</div>
-                            <div class="time">{html.escape(time_text)}</div>
-                        </div>
+                        update_message(
+                            user["token"],
+                            message_id,
+                            {
+                                "message": new_message,
+                                "edited": True
+                            }
+                        )
 
-                        <button
-                            class="reply-hover"
-                            title="Reply"
-                            onclick="sendReply('{html.escape(str(message_id), quote=True)}')"
-                        >↩</button>
-                    </div>
-                </div>
-                """)
+                        st.rerun()
 
-            # HTML + CSS + JavaScript chat renderer
-            chat_html = """
-            <style>
-                * {
-                    box-sizing: border-box;
-                }
+                elif action == "typing":
 
-                body {
-                    margin: 0;
-                    padding: 0;
-                    background: transparent;
-                    font-family: Arial, sans-serif;
-                }
-
-                .chat-container {
-                    width: 100%;
-                    padding: 5px 3px 15px;
-                }
-
-                .message-row {
-                    display: flex;
-                    width: 100%;
-                    margin: 10px 0;
-                }
-
-                .message-row.mine {
-                    justify-content: flex-end;
-                }
-
-                .message-row.theirs {
-                    justify-content: flex-start;
-                }
-
-                .message-wrap {
-                    position: relative;
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    max-width: 85%;
-                }
-
-                .mine .message-wrap {
-                    flex-direction: row-reverse;
-                }
-
-                .message {
-                    min-width: 110px;
-                    max-width: 100%;
-                    padding: 8px 11px 6px;
-                    border-radius: 9px;
-                    overflow-wrap: anywhere;
-                    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
-                }
-
-                .mine .message {
-                    background: #d9fdd3;
-                    border-top-right-radius: 2px;
-                }
-
-                .theirs .message {
-                    background: #ffffff;
-                    border-top-left-radius: 2px;
-                }
-
-                .sender {
-                    color: #008069;
-                    font-size: 12px;
-                    font-weight: 750;
-                    margin-bottom: 4px;
-                }
-
-                .message-text {
-                    color: #111b21;
-                    font-size: 14px;
-                    line-height: 1.5;
-                    white-space: pre-wrap;
-                    overflow-wrap: anywhere;
-                }
-
-                .time {
-                    color: #667781;
-                    font-size: 10px;
-                    text-align: right;
-                    margin-top: 4px;
-                }
-
-                .reply-quote {
-                    border-left: 4px solid #075eaa;
-                    background: #164f86;
-                    padding: 8px 10px;
-                    border-radius: 7px;
-                    margin-bottom: 7px;
-                }
-
-                .reply-quote-name {
-                    color: white;
-                    font-size: 12px;
-                    font-weight: 800;
-                    margin-bottom: 3px;
-                }
-
-                .reply-quote-text {
-                    color: white;
-                    font-size: 13px;
-                    white-space: pre-wrap;
-                    overflow-wrap: anywhere;
-                }
-
-                .reply-hover {
-                    width: 34px;
-                    height: 34px;
-                    min-width: 34px;
-                    border: 1px solid #d9dfe3;
-                    border-radius: 50%;
-                    background: #ffffff;
-                    color: #075e54;
-                    font-size: 19px;
-                    cursor: pointer;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    opacity: 0;
-                    visibility: hidden;
-                    transform: scale(0.8);
-                    transition: all 0.18s ease;
-                    box-shadow: 0 2px 5px rgba(0,0,0,0.12);
-                }
-
-                .message-wrap:hover .reply-hover {
-                    opacity: 1;
-                    visibility: visible;
-                    transform: scale(1);
-                }
-
-                .reply-hover:hover {
-                    background: #d9fdd3;
-                    transform: scale(1.08);
-                }
-
-                @media (hover: none) {
-                    .reply-hover {
-                        opacity: 1;
-                        visibility: visible;
-                        transform: scale(1);
-                    }
-                }
-            </style>
-
-            <div class="chat-container">
-            """
-
-            chat_html += "".join(message_blocks)
-
-            chat_html += """
-            </div>
-
-            <script>
-                function sendReply(messageId) {
-                    const url = new URL(window.parent.location.href);
-                    url.searchParams.set("reply_message", messageId);
-                    window.parent.history.replaceState({}, "", url);
-                    window.parent.location.reload();
-                }
-            </script>
-            """
-
-            components.html(
-                chat_html,
-                height=max(180, min(650, len(message_blocks) * 105 + 30)),
-                scrolling=True
-            )
-
-            # Read reply selection from URL
-            # Streamlit reruns after page reload
-            query_params = st.query_params
-            selected_reply_id = query_params.get("reply_message")
-
-            if selected_reply_id:
-
-                selected_msg = messages.get(selected_reply_id)
-
-                if isinstance(selected_msg, dict):
-                    choose_reply(selected_reply_id, selected_msg)
-
-                del st.query_params["reply_message"]
-                st.rerun()
-
-        else:
-
-            st.html("""
-            <div class="empty-chat">
-                🔒 Start your conversation!
-            </div>
-            """)
+                    set_typing(
+                        user["token"],
+                        user["uid"],
+                        user["name"],
+                        bool(result.get("typing"))
+                    )
 
     except Exception as e:
-        st.error(f"Could not load messages: {e}")
+        st.error(f"Could not load chat: {e}")
 
     # ---------------- REPLY PREVIEW ----------------
     reply_to = st.session_state.get("reply_to")
 
     if reply_to:
 
-        preview = clean_message_text(
-            reply_to.get("message", "")
-        )
-
         reply_name = html.escape(
             str(reply_to.get("name", "User"))
         )
 
-        reply_preview = html.escape(preview[:120])
+        reply_message = html.escape(
+            clean_message_text(
+                reply_to.get("message", "")
+            )[:120]
+        )
 
         st.html(f"""
         <div class="reply-compose-preview">
@@ -828,34 +840,11 @@ else:
                 ↩ Replying to {reply_name}
             </div>
             <div class="reply-compose-text">
-                {reply_preview}
+                {reply_message}
             </div>
         </div>
         """)
 
-        st.button(
-            "✕ Cancel reply",
-            on_click=cancel_reply
-        )
-
-    # ---------------- CHAT INPUT ----------------
-    new_message = st.chat_input("Type a message...")
-
-    if new_message and new_message.strip():
-
-        try:
-
-            send_message(
-                user["token"],
-                user["uid"],
-                user["name"],
-                new_message.strip(),
-                st.session_state.get("reply_to")
-            )
-
+        if st.button("✕ Cancel reply"):
             st.session_state.reply_to = None
-
             st.rerun()
-
-        except Exception as e:
-            st.error(f"Message could not be sent: {e}")
