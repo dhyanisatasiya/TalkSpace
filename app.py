@@ -1,7 +1,10 @@
 
 import streamlit as st
+import streamlit.components.v1 as components
 import requests
 import html
+import json
+from html.parser import HTMLParser
 from datetime import datetime
 from streamlit_autorefresh import st_autorefresh
 
@@ -17,10 +20,47 @@ API_KEY = st.secrets["FIREBASE_API_KEY"]
 DB_URL = st.secrets["FIREBASE_DATABASE_URL"].rstrip("/")
 
 
+# ---------------- MESSAGE CLEANER ----------------
+class PlainTextParser(HTMLParser):
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in {"br", "p", "div", "li"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"p", "div", "li"}:
+            self.parts.append("\n")
+
+
+def clean_message_text(value):
+
+    raw_text = str(value or "")
+
+    for _ in range(3):
+        decoded = html.unescape(raw_text)
+        if decoded == raw_text:
+            break
+        raw_text = decoded
+
+    parser = PlainTextParser()
+    parser.feed(raw_text)
+    parser.close()
+
+    return "".join(parser.parts).strip()
+
+
 # ---------------- FIREBASE AUTH ----------------
 def firebase_auth(endpoint, email, password):
+
     url = (
-        f"https://identitytoolkit.googleapis.com/v1/"
+        "https://identitytoolkit.googleapis.com/v1/"
         f"accounts:{endpoint}?key={API_KEY}"
     )
 
@@ -43,42 +83,71 @@ def firebase_auth(endpoint, email, password):
     raise Exception(error)
 
 
-# ---------------- DATABASE ----------------
+# ---------------- FIREBASE DATABASE ----------------
+def db_request(method, path, token, **kwargs):
+
+    response = requests.request(
+        method,
+        f"{DB_URL}/{path}.json",
+        params={"auth": token},
+        timeout=15,
+        **kwargs
+    )
+
+    response.raise_for_status()
+
+    return response.json() if response.content else None
+
+
 def get_messages(token):
-    response = requests.get(
-        f"{DB_URL}/messages.json",
-        params={"auth": token},
-        timeout=15
-    )
-    response.raise_for_status()
-    return response.json() or {}
+    return db_request("GET", "messages", token) or {}
 
 
-def send_message(token, uid, name, message):
-    response = requests.post(
-        f"{DB_URL}/messages.json",
-        params={"auth": token},
-        json={
-            "uid": uid,
-            "name": name,
-            "message": message,
-            "timestamp": int(datetime.now().timestamp() * 1000)
-        },
-        timeout=15
-    )
-    response.raise_for_status()
+# ---------------- SEND MESSAGE ----------------
+def send_message(token, uid, name, message, reply_to=None):
+
+    payload = {
+        "uid": uid,
+        "name": name,
+        "message": message,
+        "timestamp": int(datetime.now().timestamp() * 1000)
+    }
+
+    if reply_to:
+        payload["reply_to"] = {
+            "name": reply_to.get("name", "User"),
+            "message": reply_to.get("message", "")
+        }
+
+    db_request("POST", "messages", token, json=payload)
 
 
-# ---------------- SESSION ----------------
+# ---------------- REPLY FUNCTIONS ----------------
+def choose_reply(message_id, msg):
+
+    st.session_state.reply_to = {
+        "id": message_id,
+        "name": str(msg.get("name", "User")),
+        "message": str(msg.get("message", ""))
+    }
+
+
+def cancel_reply():
+    st.session_state.reply_to = None
+
+
+# ---------------- SESSION STATE ----------------
 if "user" not in st.session_state:
     st.session_state.user = None
 
+if "reply_to" not in st.session_state:
+    st.session_state.reply_to = None
 
-# ---------------- WHATSAPP CSS ----------------
+
+# ---------------- CSS DESIGN ----------------
 st.markdown("""
 <style>
 
-/* APP BACKGROUND */
 .stApp {
     background: #efeae2;
     color: #111b21;
@@ -90,21 +159,10 @@ st.markdown("""
     padding-bottom: 1rem;
 }
 
-/* GENERAL TEXT */
 p, label, h1, h2, h3, h4 {
     color: #111b21;
 }
 
-/* DARK BACKGROUND TEXT */
-.dark-section,
-.dark-section p,
-.dark-section h1,
-.dark-section h2,
-.dark-section span {
-    color: #ffffff !important;
-}
-
-/* LOGIN FORM */
 div[data-testid="stForm"] {
     background: #ffffff;
     padding: 25px;
@@ -126,18 +184,13 @@ div[data-testid="stForm"] {
     min-height: 43px;
 }
 
-.stTextInput input::placeholder {
-    color: #8696a0 !important;
-}
-
-/* BUTTONS */
 .stButton button,
 .stFormSubmitButton button {
     background: #008069 !important;
     color: #ffffff !important;
     border: none !important;
     border-radius: 9px !important;
-    min-height: 42px;
+    min-height: 38px;
     font-weight: 650 !important;
 }
 
@@ -151,12 +204,10 @@ div[data-testid="stForm"] {
     background: #006b5a !important;
 }
 
-/* RADIO */
 .stRadio label {
     color: #263238 !important;
 }
 
-/* LOGIN BRAND */
 .brand-logo {
     font-size: 55px;
     text-align: center;
@@ -185,7 +236,6 @@ div[data-testid="stForm"] {
     margin-top: 22px;
 }
 
-/* ---------------- NAVBAR ---------------- */
 .navbar {
     background: #075e54;
     padding: 15px 18px;
@@ -234,110 +284,57 @@ div[data-testid="stForm"] {
     font-size: 13px;
 }
 
-/* CHAT BACKGROUND */
-.chat-area {
-    background-color: #efeae2;
-    background-image: radial-gradient(
-        rgba(0,0,0,0.035) 1px,
-        transparent 1px
-    );
-    background-size: 18px 18px;
-    padding: 16px 12px;
-    height: 440px;
-    overflow-y: auto;
-    border-left: 1px solid #d7d1c8;
-    border-right: 1px solid #d7d1c8;
-}
-
-/* CHAT DATE */
-.date-label {
-    text-align: center;
-    margin: 5px auto 18px;
-}
-
-.date-label span {
-    background: #ffffff;
-    color: #54656f !important;
-    display: inline-block;
-    padding: 6px 13px;
+.reply-quote {
+    border-left: 4px solid #075eaa;
+    background: #164f86;
+    padding: 8px 10px;
     border-radius: 7px;
-    font-size: 11px;
+    margin-bottom: 7px;
 }
 
-/* MESSAGE ROW */
-.message-row {
-    display: flex;
-    width: 100%;
-    margin: 9px 0;
-}
-
-.message-row.mine {
-    justify-content: flex-end;
-}
-
-.message-row.theirs {
-    justify-content: flex-start;
-}
-
-/* MESSAGE BUBBLE */
-.message {
-    max-width: 76%;
-    min-width: 95px;
-    padding: 8px 11px 6px;
-    border-radius: 9px;
-    overflow-wrap: anywhere;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
-}
-
-.mine .message {
-    background: #d9fdd3;
-    border-top-right-radius: 2px;
-}
-
-.theirs .message {
-    background: #ffffff;
-    border-top-left-radius: 2px;
-}
-
-/* SENDER */
-.sender {
-    color: #008069 !important;
+.reply-quote-name {
+    color: #ffffff !important;
     font-size: 12px;
-    font-weight: 750;
+    font-weight: 800;
+    margin-bottom: 3px;
+}
+
+.reply-quote-text {
+    color: #ffffff !important;
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.reply-compose-preview {
+    background: #164f86;
+    border-left: 5px solid #0b2f52;
+    border-radius: 9px;
+    padding: 10px 13px;
+    margin: 8px 0;
+}
+
+.reply-compose-title {
+    color: #ffffff !important;
+    font-size: 13px;
+    font-weight: 800;
     margin-bottom: 4px;
 }
 
-/* MESSAGE TEXT */
-.message-text {
-    color: #111b21 !important;
-    font-size: 14px;
+.reply-compose-text {
+    color: #ffffff !important;
+    font-size: 13px;
     line-height: 1.5;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
-/* MESSAGE TIME */
-.time {
-    color: #667781 !important;
-    font-size: 10px;
-    text-align: right;
-    margin-top: 4px;
-}
-
-/* EMPTY CHAT */
 .empty-chat {
     text-align: center;
-    margin: 100px auto;
+    margin: 70px auto;
+    color: #54656f;
 }
 
-.empty-chat span {
-    background: #fff8d7;
-    color: #54656f !important;
-    font-size: 13px;
-    padding: 9px 16px;
-    border-radius: 8px;
-}
-
-/* CHAT INPUT */
 [data-testid="stChatInput"] {
     background: #f0f2f5;
     padding: 10px;
@@ -356,7 +353,6 @@ div[data-testid="stForm"] {
     color: #8696a0 !important;
 }
 
-/* MOBILE */
 @media(max-width: 600px) {
     .main .block-container {
         padding: 8px;
@@ -374,14 +370,6 @@ div[data-testid="stForm"] {
         font-size: 11px;
     }
 
-    .chat-area {
-        height: 420px;
-    }
-
-    .message {
-        max-width: 88%;
-    }
-
     .brand-title {
         font-size: 34px;
     }
@@ -394,17 +382,16 @@ div[data-testid="stForm"] {
 # ---------------- LOGIN / SIGNUP ----------------
 if st.session_state.user is None:
 
-    st.markdown("""
+    st.html("""
     <div style="padding:20px 0;">
         <div class="brand-logo">💬</div>
         <div class="brand-title">TalkSpace</div>
         <div class="brand-subtitle">
-            Connect. Chat. Share.
-            <br>
+            Connect. Chat. Share.<br>
             Your conversations, your community.
         </div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
     choice = st.radio(
         "Welcome! Choose your option",
@@ -450,6 +437,7 @@ if st.session_state.user is None:
                 st.error("Password must contain at least 6 characters.")
 
             else:
+
                 try:
 
                     if choice == "Sign Up":
@@ -481,13 +469,12 @@ if st.session_state.user is None:
                 except Exception as e:
                     st.error(f"Authentication failed: {e}")
 
-    st.markdown("""
+    st.html("""
     <div class="login-info">
-        🔒 Secure Login · 💚 Stay Connected
-        <br><br>
+        🔒 Secure Login · 💚 Stay Connected<br><br>
         © 2026 TalkSpace
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
 
 # ---------------- CHAT SCREEN ----------------
@@ -495,8 +482,10 @@ else:
 
     user = st.session_state.user
 
-    # WHATSAPP NAVBAR
-    st.markdown(f"""
+    # ---------------- NAVBAR ----------------
+    safe_username = html.escape(user["name"])
+
+    st.html(f"""
     <div class="navbar">
         <div class="nav-left">
             <div class="nav-logo">💬</div>
@@ -505,13 +494,13 @@ else:
                 <div class="nav-status">● Online · Public Group</div>
             </div>
         </div>
+
         <div class="nav-right">
-            👤 {html.escape(user['name'])}
+            👤 {safe_username}
         </div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
-    # LOGOUT
     col1, col2 = st.columns([3, 1])
 
     with col1:
@@ -520,16 +509,12 @@ else:
     with col2:
         if st.button("Logout", use_container_width=True):
             st.session_state.user = None
+            st.session_state.reply_to = None
             st.rerun()
 
-    # AUTO REFRESH
-    st_autorefresh(
-        interval=3000,
-        key="talkspace_refresh"
-    )
+    # ---------------- AUTO REFRESH ----------------
+    st_autorefresh(interval=3000, key="talkspace_refresh")
 
-    # ---------------- LOAD MESSAGES ----------------
-   
     # ---------------- LOAD MESSAGES ----------------
     try:
 
@@ -539,15 +524,33 @@ else:
 
             sorted_messages = sorted(
                 messages.items(),
-                key=lambda item: item[1].get("timestamp", 0)
+                key=lambda item: (
+                    item[1].get("timestamp", 0)
+                    if isinstance(item[1], dict)
+                    else 0
+                )
             )
+
+            # Create safe HTML message list
+            message_blocks = []
 
             for message_id, msg in sorted_messages:
 
+                if not isinstance(msg, dict):
+                    continue
+
                 is_me = msg.get("uid") == user["uid"]
 
-                sender = str(msg.get("name", "User"))
-                message_text = str(msg.get("message", ""))
+                side_class = "mine" if is_me else "theirs"
+
+                sender = html.escape(
+                    str(msg.get("name", "User"))
+                )
+
+                message_text = html.escape(
+                    clean_message_text(msg.get("message", ""))
+                )
+
                 timestamp = msg.get("timestamp", 0)
 
                 try:
@@ -557,55 +560,300 @@ else:
                 except (ValueError, TypeError, OSError):
                     time_text = ""
 
-                # WhatsApp-style left and right messages
-                with st.chat_message(
-                    "user" if is_me else "assistant",
-                    avatar="🟢" if is_me else "👤"
-                ):
+                reply_html = ""
 
-                    if not is_me:
-                        st.markdown(f"**{sender}**")
+                original = msg.get("reply_to")
 
-                    st.markdown(message_text)
+                if isinstance(original, dict):
 
-                    st.caption(time_text)
+                    quoted_name = html.escape(
+                        str(original.get("name", "User"))
+                    )
+
+                    quoted_message = html.escape(
+                        clean_message_text(
+                            original.get("message", "")
+                        )
+                    )
+
+                    reply_html = f"""
+                    <div class="reply-quote">
+                        <div class="reply-quote-name">{quoted_name}</div>
+                        <div class="reply-quote-text">{quoted_message}</div>
+                    </div>
+                    """
+
+                sender_html = (
+                    ""
+                    if is_me
+                    else f'<div class="sender">{sender}</div>'
+                )
+
+                # The reply button is positioned beside the bubble
+                message_blocks.append(f"""
+                <div class="message-row {side_class}">
+                    <div class="message-wrap">
+                        <div class="message">
+                            {sender_html}
+                            {reply_html}
+                            <div class="message-text">{message_text}</div>
+                            <div class="time">{html.escape(time_text)}</div>
+                        </div>
+
+                        <button
+                            class="reply-hover"
+                            title="Reply"
+                            onclick="sendReply('{html.escape(str(message_id), quote=True)}')"
+                        >↩</button>
+                    </div>
+                </div>
+                """)
+
+            # HTML + CSS + JavaScript chat renderer
+            chat_html = """
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
+
+                body {
+                    margin: 0;
+                    padding: 0;
+                    background: transparent;
+                    font-family: Arial, sans-serif;
+                }
+
+                .chat-container {
+                    width: 100%;
+                    padding: 5px 3px 15px;
+                }
+
+                .message-row {
+                    display: flex;
+                    width: 100%;
+                    margin: 10px 0;
+                }
+
+                .message-row.mine {
+                    justify-content: flex-end;
+                }
+
+                .message-row.theirs {
+                    justify-content: flex-start;
+                }
+
+                .message-wrap {
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    max-width: 85%;
+                }
+
+                .mine .message-wrap {
+                    flex-direction: row-reverse;
+                }
+
+                .message {
+                    min-width: 110px;
+                    max-width: 100%;
+                    padding: 8px 11px 6px;
+                    border-radius: 9px;
+                    overflow-wrap: anywhere;
+                    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+                }
+
+                .mine .message {
+                    background: #d9fdd3;
+                    border-top-right-radius: 2px;
+                }
+
+                .theirs .message {
+                    background: #ffffff;
+                    border-top-left-radius: 2px;
+                }
+
+                .sender {
+                    color: #008069;
+                    font-size: 12px;
+                    font-weight: 750;
+                    margin-bottom: 4px;
+                }
+
+                .message-text {
+                    color: #111b21;
+                    font-size: 14px;
+                    line-height: 1.5;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                }
+
+                .time {
+                    color: #667781;
+                    font-size: 10px;
+                    text-align: right;
+                    margin-top: 4px;
+                }
+
+                .reply-quote {
+                    border-left: 4px solid #075eaa;
+                    background: #164f86;
+                    padding: 8px 10px;
+                    border-radius: 7px;
+                    margin-bottom: 7px;
+                }
+
+                .reply-quote-name {
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 800;
+                    margin-bottom: 3px;
+                }
+
+                .reply-quote-text {
+                    color: white;
+                    font-size: 13px;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                }
+
+                .reply-hover {
+                    width: 34px;
+                    height: 34px;
+                    min-width: 34px;
+                    border: 1px solid #d9dfe3;
+                    border-radius: 50%;
+                    background: #ffffff;
+                    color: #075e54;
+                    font-size: 19px;
+                    cursor: pointer;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    opacity: 0;
+                    visibility: hidden;
+                    transform: scale(0.8);
+                    transition: all 0.18s ease;
+                    box-shadow: 0 2px 5px rgba(0,0,0,0.12);
+                }
+
+                .message-wrap:hover .reply-hover {
+                    opacity: 1;
+                    visibility: visible;
+                    transform: scale(1);
+                }
+
+                .reply-hover:hover {
+                    background: #d9fdd3;
+                    transform: scale(1.08);
+                }
+
+                @media (hover: none) {
+                    .reply-hover {
+                        opacity: 1;
+                        visibility: visible;
+                        transform: scale(1);
+                    }
+                }
+            </style>
+
+            <div class="chat-container">
+            """
+
+            chat_html += "".join(message_blocks)
+
+            chat_html += """
+            </div>
+
+            <script>
+                function sendReply(messageId) {
+                    const url = new URL(window.parent.location.href);
+                    url.searchParams.set("reply_message", messageId);
+                    window.parent.history.replaceState({}, "", url);
+                    window.parent.location.reload();
+                }
+            </script>
+            """
+
+            components.html(
+                chat_html,
+                height=max(180, min(650, len(message_blocks) * 105 + 30)),
+                scrolling=True
+            )
+
+            # Read reply selection from URL
+            # Streamlit reruns after page reload
+            query_params = st.query_params
+            selected_reply_id = query_params.get("reply_message")
+
+            if selected_reply_id:
+
+                selected_msg = messages.get(selected_reply_id)
+
+                if isinstance(selected_msg, dict):
+                    choose_reply(selected_reply_id, selected_msg)
+
+                del st.query_params["reply_message"]
+                st.rerun()
 
         else:
 
-            st.markdown(
-                """
-                <div style="
-                    text-align:center;
-                    background:#fff8d7;
-                    color:#54656f;
-                    padding:10px;
-                    border-radius:10px;
-                    margin:30px auto;
-                    max-width:300px;
-                ">
-                    🔒 Start your conversation!
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
+            st.html("""
+            <div class="empty-chat">
+                🔒 Start your conversation!
+            </div>
+            """)
 
     except Exception as e:
-
         st.error(f"Could not load messages: {e}")
 
+    # ---------------- REPLY PREVIEW ----------------
+    reply_to = st.session_state.get("reply_to")
 
-    # ---------------- SEND MESSAGE ----------------
+    if reply_to:
+
+        preview = clean_message_text(
+            reply_to.get("message", "")
+        )
+
+        reply_name = html.escape(
+            str(reply_to.get("name", "User"))
+        )
+
+        reply_preview = html.escape(preview[:120])
+
+        st.html(f"""
+        <div class="reply-compose-preview">
+            <div class="reply-compose-title">
+                ↩ Replying to {reply_name}
+            </div>
+            <div class="reply-compose-text">
+                {reply_preview}
+            </div>
+        </div>
+        """)
+
+        st.button(
+            "✕ Cancel reply",
+            on_click=cancel_reply
+        )
+
+    # ---------------- CHAT INPUT ----------------
     new_message = st.chat_input("Type a message...")
 
     if new_message and new_message.strip():
 
         try:
+
             send_message(
                 user["token"],
                 user["uid"],
                 user["name"],
-                new_message.strip()
+                new_message.strip(),
+                st.session_state.get("reply_to")
             )
+
+            st.session_state.reply_to = None
 
             st.rerun()
 
