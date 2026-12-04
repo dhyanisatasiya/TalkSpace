@@ -411,6 +411,38 @@ else:
 
     # The complete user header, username and logout button are now
     # inside the HTML chat component. No separate Streamlit row.
+    # Full-screen chat: prevent the Streamlit page itself from scrolling.
+    st.markdown(
+        """
+        <style>
+        html, body, [data-testid="stAppViewContainer"], .stApp,
+        [data-testid="stMain"], [data-testid="stMainBlockContainer"] {
+            height: 100dvh !important;
+            max-height: 100dvh !important;
+            overflow: hidden !important;
+            overscroll-behavior: none !important;
+        }
+        .main .block-container, [data-testid="stMainBlockContainer"] {
+            height: 100dvh !important;
+            max-height: 100dvh !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            overflow: hidden !important;
+        }
+        iframe[title="talkspace_chat.talkspace_chat"] {
+            display: block !important;
+            width: 100% !important;
+            height: 100dvh !important;
+            min-height: 100dvh !important;
+            max-height: 100dvh !important;
+            border: 0 !important;
+            overflow: hidden !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     component_result = talkspace_chat(
         current_uid=user["uid"],
         current_name=user["name"],

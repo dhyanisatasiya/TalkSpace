@@ -9,12 +9,12 @@
   --page:#e9edef;--chat:#efeae2;--ink:#202c33;--muted:#667781;
 }
 *{box-sizing:border-box}
-html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden;
-  font-family:Inter,Arial,Helvetica,sans-serif;color:var(--ink);background:transparent}
+html,body{width:100%;height:100%;min-height:0;margin:0;padding:0;overflow:hidden !important;
+  overscroll-behavior:none;font-family:Inter,Arial,Helvetica,sans-serif;color:var(--ink);background:transparent}
 button,input{font:inherit}
 button{cursor:pointer}
 .chat-shell{
-  width:min(100%,1050px);height:700px;max-height:calc(100vh - 12px);
+  width:100%;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;
   margin:0 auto;display:flex;flex-direction:column;overflow:hidden;
   background:var(--chat);border:1px solid #d5ddda;border-radius:18px;
   box-shadow:0 12px 38px rgba(20,50,45,.12)
@@ -43,7 +43,7 @@ button{cursor:pointer}
   background-color:var(--chat);
   background-image:radial-gradient(#d8d0c5 .75px,transparent .75px);
   background-size:14px 14px;overscroll-behavior:contain;scrollbar-width:thin;
-  scrollbar-color:#b5b8b2 transparent}
+  scrollbar-color:#b5b8b2 transparent;touch-action:pan-y}
 .messages::-webkit-scrollbar{width:6px}
 .messages::-webkit-scrollbar-thumb{background:#b5b8b2;border-radius:10px}
 .empty{margin:auto;padding:13px 18px;text-align:center;color:#667781;
@@ -68,8 +68,15 @@ button{cursor:pointer}
   padding:3px 5px;border-radius:18px;background:#fff;box-shadow:0 1px 5px #00000025}
 .message:hover .message-actions{display:flex}
 .message-actions button{padding:2px;border:0;background:transparent;font-size:12px}
-.media{display:block;max-width:100%;max-height:240px;margin-top:5px;border-radius:8px;
+.media{display:block;max-width:100%;max-height:300px;margin-top:5px;border-radius:8px;
   object-fit:contain;background:#e8e8e8}
+.media-image{cursor:zoom-in}
+.image-preview{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;
+  padding:24px;background:rgba(0,0,0,.88)}
+.image-preview.open{display:flex}
+.image-preview img{display:block;max-width:min(96vw,1100px);max-height:88dvh;object-fit:contain;border-radius:8px}
+.image-preview-close{position:absolute;top:14px;right:18px;width:42px;height:42px;border:0;border-radius:50%;
+  background:#ffffff20;color:#fff;font-size:26px;line-height:1}
 .media-video{width:100%;min-width:170px}
 .media-audio{width:230px;max-width:100%;height:38px}
 .file-card{display:flex;align-items:center;gap:9px;min-width:170px;max-width:250px;
@@ -109,7 +116,7 @@ button{cursor:pointer}
 #fileInput{display:none}
 .connection{position:absolute;left:-9999px}
 @media(max-width:650px){
-  .chat-shell{width:100%;height:700px;max-height:calc(100vh - 4px);border-radius:0;border:0}
+  .chat-shell{width:100%;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;border-radius:0;border:0}
   .chat-header{flex-basis:62px;padding:8px 10px;gap:9px}
   .avatar{width:39px;height:39px;flex-basis:39px;font-size:19px}
   .brand strong{font-size:15px}.brand small{font-size:10px}
@@ -163,6 +170,11 @@ button{cursor:pointer}
   </footer>
 </div>
 
+<div class="image-preview" id="imagePreview" onclick="closeImagePreview(event)" aria-hidden="true">
+  <button class="image-preview-close" onclick="closeImagePreview(event)" aria-label="Close image preview">×</button>
+  <img id="imagePreviewContent" src="" alt="Image preview">
+</div>
+
 <script>
 let currentMessages=[],currentUid="",currentName="",databaseUrl="",idToken="",cloudName="",uploadPreset="";
 let replyTo=null,pollingTimer=null,typingTimer=null,typingActive=false,lastMessagesJSON="";
@@ -183,14 +195,28 @@ function updateReplyBar(){
   bar.style.display="flex";
 }
 function cancelReply(){replyTo=null;updateReplyBar();}
+function openImagePreview(src){
+  const modal=document.getElementById("imagePreview");
+  const image=document.getElementById("imagePreviewContent");
+  if(!modal||!image)return;
+  image.src=src;modal.classList.add("open");modal.setAttribute("aria-hidden","false");
+}
+function closeImagePreview(event){
+  if(event){event.stopPropagation();if(event.target&&event.target.id==="imagePreviewContent")return;}
+  const modal=document.getElementById("imagePreview");
+  const image=document.getElementById("imagePreviewContent");
+  if(modal){modal.classList.remove("open");modal.setAttribute("aria-hidden","true");}
+  if(image)image.src="";
+}
+document.addEventListener("keydown",event=>{if(event.key==="Escape")closeImagePreview();});
 function renderMedia(m){
   if(!m||!m.url)return "";
   const url=safeUrl(m.url);if(!url)return "";
   const name=esc(m.name||"Shared file"),u=esc(url),type=String(m.type||"").toLowerCase();
-  if(type.startsWith("image/"))return `<a href="${u}" target="_blank" rel="noopener"><img class="media" src="${u}" alt="${name}" loading="lazy"></a>`;
+  if(type.startsWith("image/"))return `<img class="media media-image" src="${u}" alt="${name}" loading="lazy" onclick="openImagePreview(this.src)" title="View image">`;
   if(type.startsWith("video/"))return `<video class="media media-video" controls playsinline preload="metadata" src="${u}"></video>`;
   if(type.startsWith("audio/"))return `<audio class="media-audio" controls preload="metadata" src="${u}"></audio>`;
-  return `<a class="file-card" href="${u}" target="_blank" rel="noopener"><span>📎</span><span class="file-details"><strong>${name}</strong><small>Open or download file</small></span></a>`;
+  return `<a class="file-card" href="${u}" target="_blank" rel="noopener"><span>📎</span><span class="file-details"><strong>${name}</strong><small>Open file</small></span></a>`;
 }
 function renderOneMessage(m){
   const mine=String(m.uid)===String(currentUid),id=esc(m.id);
@@ -345,7 +371,12 @@ window.addEventListener("message",event=>{
   const d=event.data;if(d&&d.type==="streamlit:render")updateUI(d.args||{});
 });
 window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:componentReady",apiVersion:1},"*");
-window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:700},"*");
+function fitComponentHeight(){
+  const height=Math.max(320,Math.floor(window.innerHeight||700));
+  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height},"*");
+}
+fitComponentHeight();
+window.addEventListener("resize",fitComponentHeight);
 window.addEventListener("beforeunload",()=>{
   if(pollingTimer)clearInterval(pollingTimer);if(typingTimer)clearTimeout(typingTimer);
   if(typingActive)updateTypingStatus(false);
