@@ -1,805 +1,355 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
 <style>
-* { box-sizing: border-box; }
-
-body {
-    margin: 0;
-    font-family: Arial, sans-serif;
-    background: transparent;
-    color: #202c33;
+:root{
+  --green:#075e54;--green2:#0b806f;--mint:#d9fdd3;
+  --page:#e9edef;--chat:#efeae2;--ink:#202c33;--muted:#667781;
 }
-
-.chat-container {
-    width: 100%;
-    height: 620px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    background: #efeae2;
-    border-radius: 12px;
-    border: 1px solid #ddd;
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden;
+  font-family:Inter,Arial,Helvetica,sans-serif;color:var(--ink);background:transparent}
+button,input{font:inherit}
+button{cursor:pointer}
+.chat-shell{
+  width:min(100%,1050px);height:700px;max-height:calc(100vh - 12px);
+  margin:0 auto;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--chat);border:1px solid #d5ddda;border-radius:18px;
+  box-shadow:0 12px 38px rgba(20,50,45,.12)
 }
-
-.chat-header {
-    background: #075e54;
-    color: white;
-    padding: 14px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
+/* Compact WhatsApp-like top bar */
+.chat-header{
+  flex:0 0 68px;display:flex;align-items:center;gap:12px;padding:9px 16px;
+  color:#fff;background:var(--green)
 }
-
-.avatar {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    background: #d9fdd3;
-    color: #075e54;
-    display: grid;
-    place-items: center;
-    font-size: 21px;
-    font-weight: bold;
-}
-
-.header-info { flex: 1; }
-.header-info strong { display: block; }
-.header-info small { color: #d9fdd3; font-size: 12px; }
-
-.messages {
-    flex: 1;
-    padding: 15px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    background: #efeae2;
-}
-
-.empty {
-    text-align: center;
-    color: #667781;
-    padding: 25px;
-}
-
-.message-row {
-    display: flex;
-    width: 100%;
-}
-
-.message-row.mine { justify-content: flex-end; }
-.message-row.other { justify-content: flex-start; }
-
-.message {
-    position: relative;
-    max-width: 82%;
-    min-width: 90px;
-    padding: 9px 12px 7px;
-    border-radius: 9px;
-    background: white;
-    overflow-wrap: anywhere;
-    box-shadow: 0 1px 2px #00000012;
-}
-
-.mine .message { background: #d9fdd3; }
-
-.sender {
-    color: #075e54;
-    font-size: 12px;
-    font-weight: bold;
-    margin-bottom: 5px;
-}
-
-.message-text {
-    white-space: pre-wrap;
-    font-size: 14px;
-    line-height: 1.45;
-}
-
-.message-time {
-    color: #667781;
-    font-size: 10px;
-    text-align: right;
-    margin-top: 5px;
-}
-
-.reply-preview {
-    border-left: 3px solid #128c7e;
-    background: #0000000c;
-    padding: 6px 8px;
-    margin-bottom: 7px;
-    border-radius: 4px;
-    font-size: 12px;
-}
-
-.reply-preview strong {
-    display: block;
-    color: #075e54;
-    margin-bottom: 3px;
-}
-
-.message-actions {
-    display: none;
-    position: absolute;
-    top: -13px;
-    right: 4px;
-    background: white;
-    border-radius: 20px;
-    padding: 3px 6px;
-    box-shadow: 0 1px 5px #aaa;
-    z-index: 2;
-}
-
-.message:hover .message-actions {
-    display: flex;
-    gap: 5px;
-}
-
-.message-actions button {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    font-size: 13px;
-}
-
-.media {
-    max-width: 100%;
-    max-height: 250px;
-    border-radius: 7px;
-    display: block;
-    margin-top: 5px;
-}
-
-.file-link {
-    display: inline-block;
-    padding: 9px;
-    background: #ffffffaa;
-    border-radius: 7px;
-    color: #075e54;
-    text-decoration: none;
-    font-size: 13px;
-}
-
-.reactions {
-    display: flex;
-    gap: 5px;
-    flex-wrap: wrap;
-    margin-top: 6px;
-}
-
-.reaction {
-    border: 1px solid #ddd;
-    background: white;
-    border-radius: 15px;
-    padding: 3px 7px;
-    cursor: pointer;
-}
-
-.typing {
-    min-height: 20px;
-    padding: 3px 12px;
-    color: #667781;
-    font-size: 12px;
-    background: #f7f7f7;
-}
-
-.reply-bar {
-    display: none;
-    padding: 8px 12px;
-    background: #f5f5f5;
-    border-left: 4px solid #128c7e;
-    font-size: 12px;
-    justify-content: space-between;
-}
-
-.reply-bar button {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-}
-
-.composer {
-    background: #f0f2f5;
-    padding: 10px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.composer button {
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    font-size: 21px;
-    color: #54656f;
-}
-
-.composer input[type="text"] {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    border-radius: 22px;
-    padding: 12px 15px;
-    font-size: 14px;
-    background: white;
-}
-
-.send-btn {
-    background: #075e54 !important;
-    color: white !important;
-    border-radius: 50%;
-    width: 42px;
-    height: 42px;
-    font-size: 18px !important;
-}
-
-#fileInput { display: none; }
-
-.emoji-panel {
-    display: none;
-    padding: 8px;
-    background: white;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.emoji-panel button {
-    border: none;
-    background: transparent;
-    font-size: 22px;
-    cursor: pointer;
-}
-
-@media(max-width:600px) {
-    .chat-container { height: 580px; }
-    .message { max-width: 90%; }
+.avatar{width:44px;height:44px;flex:0 0 44px;border-radius:50%;display:grid;
+  place-items:center;background:#d9fdd3;color:var(--green);font-size:22px;font-weight:800}
+.brand{min-width:0;flex:1}
+.brand strong{display:block;font-size:17px;line-height:1.2}
+.brand small{display:block;margin-top:4px;color:#d5f5e9;font-size:11px}
+.account{display:flex;align-items:center;gap:10px;min-width:0}
+.account-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:#eafff7;font-size:12px;font-weight:700}
+.logout{border:1px solid #ffffff50;border-radius:20px;padding:8px 14px;
+  background:#ffffff18;color:#fff;font-size:12px;font-weight:700}
+.logout:hover{background:#ffffff30}
+.online-dot{width:10px;height:10px;flex:0 0 10px;border-radius:50%;
+  background:#25d366;box-shadow:0 0 0 4px #ffffff20}
+/* Conversation */
+.messages{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  padding:18px clamp(12px,4vw,42px);display:flex;flex-direction:column;gap:9px;
+  background-color:var(--chat);
+  background-image:radial-gradient(#d8d0c5 .75px,transparent .75px);
+  background-size:14px 14px;overscroll-behavior:contain;scrollbar-width:thin;
+  scrollbar-color:#b5b8b2 transparent}
+.messages::-webkit-scrollbar{width:6px}
+.messages::-webkit-scrollbar-thumb{background:#b5b8b2;border-radius:10px}
+.empty{margin:auto;padding:13px 18px;text-align:center;color:#667781;
+  background:#ffffffd9;border-radius:12px;font-size:13px}
+.date-chip{align-self:center;margin:2px 0 8px;padding:6px 12px;border-radius:8px;
+  background:#fff;color:#667781;font-size:11px;box-shadow:0 1px 2px #00000012}
+.message-row{width:100%;display:flex}
+.message-row.mine{justify-content:flex-end}
+.message-row.other{justify-content:flex-start}
+.message{position:relative;max-width:min(76%,560px);min-width:90px;padding:8px 11px 6px;
+  border-radius:10px;background:#fff;overflow-wrap:anywhere;box-shadow:0 1px 2px #00000012}
+.mine .message{background:var(--mint);border-top-right-radius:3px}
+.other .message{border-top-left-radius:3px}
+.sender{margin-bottom:4px;color:#087b68;font-size:11px;font-weight:800}
+.message-text{color:#202c33;white-space:pre-wrap;overflow-wrap:anywhere;
+  font-size:13px;line-height:1.45}
+.message-time{margin-top:4px;color:#667781;font-size:10px;text-align:right}
+.reply-preview{margin-bottom:7px;padding:7px 9px;border-left:3px solid #128c7e;
+  border-radius:5px;background:#0000000c;color:#40545a;font-size:11px}
+.reply-preview strong{display:block;margin-bottom:2px;color:#075e54}
+.message-actions{position:absolute;top:-14px;right:5px;z-index:3;display:none;gap:3px;
+  padding:3px 5px;border-radius:18px;background:#fff;box-shadow:0 1px 5px #00000025}
+.message:hover .message-actions{display:flex}
+.message-actions button{padding:2px;border:0;background:transparent;font-size:12px}
+.media{display:block;max-width:100%;max-height:240px;margin-top:5px;border-radius:8px;
+  object-fit:contain;background:#e8e8e8}
+.media-video{width:100%;min-width:170px}
+.media-audio{width:230px;max-width:100%;height:38px}
+.file-card{display:flex;align-items:center;gap:9px;min-width:170px;max-width:250px;
+  margin-top:5px;padding:10px;border-radius:9px;background:#ffffffc9;color:#075e54;
+  text-decoration:none;overflow-wrap:anywhere}
+.file-details{min-width:0}
+.file-details strong{display:block;font-size:11px}
+.file-details small{display:block;margin-top:3px;color:#667781;font-size:10px}
+.reactions{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.reaction{padding:3px 8px;border:1px solid #dedede;border-radius:15px;background:#fff;font-size:11px}
+.typing{flex:0 0 auto;min-height:20px;padding:3px 16px;background:#f7f7f7;color:#667781;font-size:10px}
+.reply-bar{display:none;flex:0 0 auto;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 14px;border-left:4px solid #128c7e;background:#fff}
+.reply-bar-content{min-width:0;overflow:hidden}
+.reply-bar strong{display:block;color:#075e54;font-size:11px}
+.reply-bar span{display:block;margin-top:2px;color:#667781;font-size:11px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.reply-bar button{border:0;background:transparent;color:#54656f;font-size:17px}
+.upload-status{display:none;padding:5px 13px;background:#f0f2f5;color:#087b68;font-size:10px}
+.emoji-panel{display:none;flex:0 0 auto;flex-wrap:wrap;gap:8px;padding:7px 12px;
+  background:#fff;border-top:1px solid #e5e5e5}
+.emoji-panel button{border:0;background:transparent;font-size:21px}
+/* Fixed composer at bottom of chat frame */
+.composer{flex:0 0 auto;min-height:64px;display:flex;align-items:center;gap:7px;
+  padding:9px 12px;background:#f0f2f5;border-top:1px solid #e3e5e7}
+.tool-btn{width:36px;height:40px;flex:0 0 36px;display:grid;place-items:center;
+  border:0;border-radius:50%;background:transparent;color:#54656f;font-size:19px}
+.tool-btn:hover{background:#e1e6e8}
+.composer input[type=text]{width:100%;min-width:0;height:43px;flex:1 1 auto;
+  padding:10px 16px;outline:none;border:1px solid #d8e0dd;border-radius:24px;
+  background:#fff;color:#202c33;font-size:13px}
+.composer input[type=text]::placeholder{color:#77868b;opacity:1}
+.composer input[type=text]:focus{border-color:#128c7e;box-shadow:0 0 0 2px #128c7e18}
+.send-btn{width:43px;height:43px;flex:0 0 43px;border:0;border-radius:50%;
+  background:#075e54;color:#fff;font-size:19px}
+.send-btn:hover{background:#087b68}
+#fileInput{display:none}
+.connection{position:absolute;left:-9999px}
+@media(max-width:650px){
+  .chat-shell{width:100%;height:700px;max-height:calc(100vh - 4px);border-radius:0;border:0}
+  .chat-header{flex-basis:62px;padding:8px 10px;gap:9px}
+  .avatar{width:39px;height:39px;flex-basis:39px;font-size:19px}
+  .brand strong{font-size:15px}.brand small{font-size:10px}
+  .account{gap:6px}.account-name{max-width:75px;font-size:10px}
+  .logout{padding:7px 10px;font-size:10px}
+  .messages{padding:13px 10px}
+  .message{max-width:88%}
+  .composer{gap:3px;padding:7px 5px;min-height:59px}
+  .tool-btn{width:30px;flex-basis:30px;font-size:17px}
+  .composer input[type=text]{height:41px;padding:9px 12px;font-size:13px}
+  .send-btn{width:39px;height:39px;flex-basis:39px}
 }
 </style>
 </head>
-
 <body>
-
-<div class="chat-container">
-
-   
-    <div class="messages" id="messages">
-        <div class="empty">Loading messages...</div>
+<div class="chat-shell">
+  <header class="chat-header">
+    <div class="avatar">T</div>
+    <div class="brand"><strong>TalkSpace</strong><small>Public Group Chat · Connect and chat</small></div>
+    <div class="account">
+      <span class="account-name" id="currentName">User</span>
+      <span class="online-dot" title="Online"></span>
+      <button class="logout" onclick="logout()">Logout</button>
     </div>
+  </header>
 
-    <div class="typing" id="typing"></div>
+  <main class="messages" id="messages"><div class="empty">Connecting to TalkSpace...</div></main>
+  <div class="typing" id="typing"></div>
 
-    <div class="reply-bar" id="replyBar">
-        <span id="replyText"></span>
-        <button onclick="cancelReply()">✕</button>
-    </div>
+  <div class="reply-bar" id="replyBar">
+    <div class="reply-bar-content"><strong id="replyName">Replying</strong><span id="replyText"></span></div>
+    <button onclick="cancelReply()" title="Cancel reply">✕</button>
+  </div>
+  <div class="upload-status" id="uploadStatus"></div>
 
-    <div class="emoji-panel" id="emojiPanel">
-        <button onclick="addEmoji('😀')">😀</button>
-        <button onclick="addEmoji('😂')">😂</button>
-        <button onclick="addEmoji('❤️')">❤️</button>
-        <button onclick="addEmoji('😍')">😍</button>
-        <button onclick="addEmoji('👍')">👍</button>
-        <button onclick="addEmoji('🔥')">🔥</button>
-        <button onclick="addEmoji('🎉')">🎉</button>
-        <button onclick="addEmoji('🥰')">🥰</button>
-    </div>
+  <div class="emoji-panel" id="emojiPanel">
+    <button onclick="addEmoji('😀')">😀</button><button onclick="addEmoji('😂')">😂</button>
+    <button onclick="addEmoji('❤️')">❤️</button><button onclick="addEmoji('😍')">😍</button>
+    <button onclick="addEmoji('👍')">👍</button><button onclick="addEmoji('🔥')">🔥</button>
+    <button onclick="addEmoji('🎉')">🎉</button><button onclick="addEmoji('🥰')">🥰</button>
+    <button onclick="addEmoji('🙏')">🙏</button><button onclick="addEmoji('👏')">👏</button>
+  </div>
 
-    <div class="composer">
-
-        <button onclick="toggleEmoji()">😊</button>
-
-        <button onclick="document.getElementById('fileInput').click()">📎</button>
-
-        <input
-            type="file"
-            id="fileInput"
-            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt"
-            onchange="uploadFile(event)"
-        >
-
-        <input
-            type="text"
-            id="messageInput"
-            placeholder="Type a message..."
-            autocomplete="off"
-        >
-
-        <button id="micButton" onclick="startRecording()">🎤</button>
-
-        <button class="send-btn" onclick="sendMessage()">➤</button>
-
-    </div>
-
+  <footer class="composer">
+    <button class="tool-btn" onclick="toggleEmoji()" title="Emoji">😊</button>
+    <button class="tool-btn" onclick="document.getElementById('fileInput').click()" title="Attach file">📎</button>
+    <input type="file" id="fileInput" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt" onchange="uploadFile(event)">
+    <input type="text" id="messageInput" placeholder="Type a message..." autocomplete="off" aria-label="Type a message">
+    <button class="tool-btn" id="micButton" onclick="startRecording()" title="Voice message">🎤</button>
+    <button class="send-btn" onclick="sendMessage()" title="Send">➤</button>
+  </footer>
 </div>
 
 <script>
-let currentMessages = [];
-let currentUid = "";
-let currentName = "";
-let cloudName = "";
-let uploadPreset = "";
-let typingTimer = null;
-let mediaRecorder = null;
-let audioChunks = [];
-let recording = false;
+let currentMessages=[],currentUid="",currentName="",databaseUrl="",idToken="",cloudName="",uploadPreset="";
+let replyTo=null,pollingTimer=null,typingTimer=null,typingActive=false,lastMessagesJSON="";
+let mediaRecorder=null,audioChunks=[],recording=false,refreshBusy=false;
 
-function sendAction(data) {
-
-    data.action_id =
-        Date.now().toString() +
-        Math.random().toString(36).slice(2);
-
-    window.parent.postMessage({
-        isStreamlitMessage: true,
-        type: "streamlit:setComponentValue",
-        value: data
-    }, "*");
+function postComponentValue(value){
+  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setComponentValue",value}, "*");
 }
-
-function esc(value) {
-    return String(value ?? "").replace(/[&<>"']/g, c => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#039;"
-    })[c]);
+function logout(){postComponentValue({action:"logout",action_id:String(Date.now())+Math.random()});}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));}
+function safeUrl(v){try{const u=new URL(String(v||""));return ["https:","http:"].includes(u.protocol)?u.href:"";}catch{return "";}}
+function formatTime(v){const d=new Date(Number(v));return isNaN(d)? "":d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}
+function updateReplyBar(){
+  const bar=document.getElementById("replyBar");
+  if(!replyTo){bar.style.display="none";return;}
+  document.getElementById("replyName").textContent="Replying to "+(replyTo.name||"User");
+  document.getElementById("replyText").textContent=replyTo.message||"Media message";
+  bar.style.display="flex";
 }
-
-function formatTime(value) {
-
-    if (!value) return "";
-
-    const date = new Date(Number(value));
-
-    if (isNaN(date.getTime())) return "";
-
-    return date.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+function cancelReply(){replyTo=null;updateReplyBar();}
+function renderMedia(m){
+  if(!m||!m.url)return "";
+  const url=safeUrl(m.url);if(!url)return "";
+  const name=esc(m.name||"Shared file"),u=esc(url),type=String(m.type||"").toLowerCase();
+  if(type.startsWith("image/"))return `<a href="${u}" target="_blank" rel="noopener"><img class="media" src="${u}" alt="${name}" loading="lazy"></a>`;
+  if(type.startsWith("video/"))return `<video class="media media-video" controls playsinline preload="metadata" src="${u}"></video>`;
+  if(type.startsWith("audio/"))return `<audio class="media-audio" controls preload="metadata" src="${u}"></audio>`;
+  return `<a class="file-card" href="${u}" target="_blank" rel="noopener"><span>📎</span><span class="file-details"><strong>${name}</strong><small>Open or download file</small></span></a>`;
 }
-
-function renderMessages() {
-
-    const box = document.getElementById("messages");
-
-    const oldScroll = box.scrollTop;
-
-    const wasNearBottom =
-        box.scrollHeight - box.scrollTop - box.clientHeight < 100;
-
-    box.innerHTML = "";
-
-    if (!currentMessages.length) {
-
-        box.innerHTML =
-            '<div class="empty">No messages yet. Start chatting!</div>';
-
-        return;
-    }
-
-    currentMessages.forEach(msg => {
-
-        const mine = String(msg.uid) === String(currentUid);
-
-        const row = document.createElement("div");
-
-        row.className = "message-row " + (mine ? "mine" : "other");
-
-        let replyHTML = "";
-
-        if (msg.reply_to) {
-
-            replyHTML = `
-                <div class="reply-preview">
-                    <strong>${esc(msg.reply_to.name || "User")}</strong>
-                    ${esc(msg.reply_to.message || "")}
-                </div>`;
-        }
-
-        let content = "";
-
-        if (msg.media && msg.media.url) {
-
-            const url = esc(msg.media.url);
-
-            const type = msg.media.type || "";
-
-            if (type.startsWith("image/")) {
-
-                content = `<img class="media" src="${url}" alt="Image">`;
-
-            } else if (type.startsWith("video/")) {
-
-                content = `<video class="media" controls src="${url}"></video>`;
-
-            } else if (type.startsWith("audio/")) {
-
-                content = `<audio controls style="max-width:220px" src="${url}"></audio>`;
-
-            } else {
-
-                content = `
-                    <a class="file-link" href="${url}" target="_blank" rel="noopener">
-                        📎 ${esc(msg.media.name || "Open file")}
-                    </a>`;
-            }
-
-        } else {
-
-            content = `<div class="message-text">${esc(msg.message || "")}</div>`;
-        }
-
-        let reactions = "";
-
-        if (msg.reactions && typeof msg.reactions === "object") {
-
-            const counts = {};
-
-            Object.values(msg.reactions).forEach(emoji => {
-                counts[emoji] = (counts[emoji] || 0) + 1;
-            });
-
-            reactions = '<div class="reactions">';
-
-            Object.entries(counts).forEach(([emoji, count]) => {
-
-                reactions += `
-                    <button class="reaction"
-                    onclick="reactTo('${esc(msg.id)}','${esc(emoji)}')">
-                    ${esc(emoji)} ${count}
-                    </button>`;
-            });
-
-            reactions += '</div>';
-        }
-
-        const ownActions = mine ? `
-            <button onclick="editMessage('${esc(msg.id)}')">✏️</button>
-            <button onclick="deleteMessage('${esc(msg.id)}')">🗑️</button>
-        ` : "";
-
-        row.innerHTML = `
-            <div class="message">
-
-                <div class="message-actions">
-                    <button onclick="replyMessage('${esc(msg.id)}')">↩️</button>
-                    <button onclick="reactTo('${esc(msg.id)}','❤️')">❤️</button>
-                    ${ownActions}
-                </div>
-
-                ${!mine ? `<div class="sender">${esc(msg.name || "User")}</div>` : ""}
-
-                ${replyHTML}
-                ${content}
-                ${reactions}
-
-                <div class="message-time">
-                    ${formatTime(msg.timestamp)}
-                    ${msg.edited ? " · edited" : ""}
-                </div>
-
-            </div>
-        `;
-
-        box.appendChild(row);
-    });
-
-    if (wasNearBottom) {
-        box.scrollTop = box.scrollHeight;
-    } else {
-        box.scrollTop = oldScroll;
-    }
+function renderOneMessage(m){
+  const mine=String(m.uid)===String(currentUid),id=esc(m.id);
+  const reply=m.reply_to?`<div class="reply-preview"><strong>${esc(m.reply_to.name||"User")}</strong>${esc(m.reply_to.message||"Media message")}</div>`:"";
+  const content=m.media?renderMedia(m.media):`<div class="message-text">${esc(m.message||"")}</div>`;
+  const own=mine?`<button onclick="editMessage('${id}')" title="Edit">✏️</button><button onclick="deleteMessage('${id}')" title="Delete">🗑️</button>`:"";
+  const counts={};
+  if(m.reactions&&typeof m.reactions==="object")Object.values(m.reactions).forEach(e=>counts[e]=(counts[e]||0)+1);
+  const reactions=Object.entries(counts).length?`<div class="reactions">${Object.entries(counts).map(([e,n])=>`<button class="reaction" onclick="reactTo('${id}','${esc(e)}')">${esc(e)} ${n}</button>`).join("")}</div>`:"";
+  return `<div class="message-row ${mine?"mine":"other"}"><div class="message">
+    <div class="message-actions"><button onclick="replyMessage('${id}')" title="Reply">↩️</button><button onclick="reactTo('${id}','❤️')" title="Like">❤️</button>${own}</div>
+    ${mine?"":`<div class="sender">${esc(m.name||"User")}</div>`}${reply}${content}${reactions}
+    <div class="message-time">${formatTime(m.timestamp)}${m.edited?" · edited":""}</div>
+  </div></div>`;
 }
-
-function updateUI(args) {
-
-    currentUid = args.current_uid || "";
-    currentName = args.current_name || "";
-    cloudName = args.cloud_name || "";
-    uploadPreset = args.upload_preset || "";
-
-    const raw = args.messages || {};
-
-    currentMessages = Object.entries(raw)
-        .filter(([id, msg]) => msg && typeof msg === "object")
-        .map(([id, msg]) => ({ ...msg, id }))
-        .sort((a, b) =>
-            Number(a.timestamp || 0) - Number(b.timestamp || 0)
-        );
-
-    renderMessages();
-
-    const typingUsers = args.typing_users || [];
-
-    const others = typingUsers.filter(
-        name => name !== currentName
-    );
-
-    document.getElementById("typing").textContent =
-        others.length ? others.join(", ") + " typing..." : "";
+function renderMessages(force=false){
+  const box=document.getElementById("messages"),oldTop=box.scrollTop;
+  const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;
+  if(!currentMessages.length){box.innerHTML='<div class="empty">No messages yet. Start chatting!</div>';return;}
+  box.innerHTML=currentMessages.map(renderOneMessage).join("");
+  if(nearBottom||force)box.scrollTop=box.scrollHeight;else box.scrollTop=oldTop;
 }
-
-function sendMessage() {
-
-    const input = document.getElementById("messageInput");
-
-    const message = input.value.trim();
-
-    if (!message) return;
-
-    sendAction({
-        action: "send",
-        message: message
-    });
-
-    input.value = "";
-
-    document.getElementById("emojiPanel").style.display = "none";
+function applyMessages(raw,force=false){
+  const data=raw&&typeof raw==="object"?raw:{},json=JSON.stringify(data);
+  if(!force&&json===lastMessagesJSON)return;
+  lastMessagesJSON=json;
+  currentMessages=Object.entries(data).filter(([,m])=>m&&typeof m==="object")
+    .map(([id,m])=>({...m,id})).sort((a,b)=>Number(a.timestamp||0)-Number(b.timestamp||0));
+  renderMessages();
 }
-
-document.getElementById("messageInput").addEventListener("keydown", event => {
-
-    if (event.key === "Enter") {
-        event.preventDefault();
-        sendMessage();
-    }
+function applyTyping(data){
+  const names=Object.entries(data&&typeof data==="object"?data:{})
+    .filter(([uid,v])=>uid!==currentUid&&v&&Date.now()-Number(v.timestamp||0)<5000)
+    .map(([,v])=>v.name||"Someone");
+  document.getElementById("typing").textContent=names.length?names.join(", ")+" typing...":"";
+}
+function firebaseUrl(path){return databaseUrl.replace(/\/$/,"")+"/"+path+".json?auth="+encodeURIComponent(idToken);}
+async function db(path,method="GET",body){
+  const options={method,cache:"no-store",headers:{}};
+  if(body!==undefined){options.headers["Content-Type"]="application/json";options.body=JSON.stringify(body);}
+  const response=await fetch(firebaseUrl(path),options);
+  if(!response.ok){const detail=await response.text();throw new Error(detail||"Database request failed");}
+  return response.status===204?null:response.json();
+}
+async function refreshChatData(){
+  if(!databaseUrl||!idToken||refreshBusy)return;
+  refreshBusy=true;
+  try{const data=await db("messages");applyMessages(data||{});}
+  catch(e){console.warn("TalkSpace refresh:",e.message);}
+  finally{refreshBusy=false;}
+}
+function startPolling(){
+  if(pollingTimer)clearInterval(pollingTimer);
+  refreshChatData();
+  pollingTimer=setInterval(refreshChatData,1300);
+}
+async function updateTypingStatus(active){
+  if(!databaseUrl||!idToken||!currentUid)return;
+  try{
+    if(active)await db("typing/"+encodeURIComponent(currentUid),"PUT",{name:currentName,timestamp:Date.now()});
+    else await db("typing/"+encodeURIComponent(currentUid),"DELETE");
+  }catch(e){console.warn("Typing status:",e.message);}
+}
+async function refreshTyping(){
+  try{const data=await db("typing");applyTyping(data||{});}catch(e){}
+}
+function updateUI(args){
+  currentUid=args.current_uid||"";currentName=args.current_name||"User";
+  databaseUrl=args.database_url||"";idToken=args.id_token||"";
+  cloudName=args.cloud_name||"";uploadPreset=args.upload_preset||"";
+  document.getElementById("currentName").textContent=currentName;
+  if(args.messages)applyMessages(args.messages,true);
+  if(args.typing_users)applyTyping(args.typing_users);
+  if(!pollingTimer){startPolling();setInterval(refreshTyping,2500);}
+}
+async function sendMessage(){
+  const input=document.getElementById("messageInput"),message=input.value.trim();
+  if(!message)return;
+  const payload={uid:currentUid,name:currentName,message,timestamp:Date.now(),reactions:{},read_by:{[currentUid]:true}};
+  if(replyTo)payload.reply_to={id:replyTo.id||"",name:replyTo.name||"User",message:replyTo.message||""};
+  input.value="";replyTo=null;updateReplyBar();document.getElementById("emojiPanel").style.display="none";
+  currentMessages.push({...payload,id:"local_"+Date.now()});renderMessages(true);
+  try{await db("messages","POST",payload);await refreshChatData();}
+  catch(e){showUploadStatus("Message could not be sent. Please try again.");input.value=message;}
+  typingActive=false;updateTypingStatus(false);input.focus();
+}
+document.getElementById("messageInput").addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage();}
 });
-
-document.getElementById("messageInput").addEventListener("input", () => {
-
-    sendAction({
-        action: "typing",
-        typing: true
-    });
-
-    clearTimeout(typingTimer);
-
-    typingTimer = setTimeout(() => {
-
-        sendAction({
-            action: "typing",
-            typing: false
-        });
-
-    }, 1500);
+document.getElementById("messageInput").addEventListener("input",()=>{
+  if(!typingActive){typingActive=true;updateTypingStatus(true);}
+  clearTimeout(typingTimer);typingTimer=setTimeout(()=>{typingActive=false;updateTypingStatus(false);},1400);
 });
-
-function replyMessage(id) {
-
-    sendAction({
-        action: "reply",
-        message_id: id
-    });
+function replyMessage(id){
+  const m=currentMessages.find(x=>String(x.id)===String(id));if(!m)return;
+  replyTo={id:m.id,name:m.name||"User",message:m.message||"Media message"};updateReplyBar();
+  document.getElementById("messageInput").focus();
 }
-
-function toggleEmoji() {
-
-    const panel = document.getElementById("emojiPanel");
-
-    panel.style.display =
-        panel.style.display === "flex" ? "none" : "flex";
+function toggleEmoji(){const p=document.getElementById("emojiPanel");p.style.display=p.style.display==="flex"?"none":"flex";}
+function addEmoji(e){const i=document.getElementById("messageInput");i.value+=e;i.focus();i.dispatchEvent(new Event("input"));}
+async function reactTo(id,emoji){try{await db("messages/"+id+"/reactions/"+encodeURIComponent(currentUid),"PUT",emoji);await refreshChatData();}catch(e){console.warn(e);}}
+async function editMessage(id){
+  const m=currentMessages.find(x=>String(x.id)===String(id));if(!m)return;
+  const value=prompt("Edit your message:",m.message||"");
+  if(value===null||!value.trim())return;
+  try{await db("messages/"+id,"PATCH",{message:value.trim(),edited:true});await refreshChatData();}
+  catch(e){alert("Could not edit message: "+e.message);}
 }
-
-function addEmoji(emoji) {
-
-    const input = document.getElementById("messageInput");
-
-    input.value += emoji;
-
-    input.focus();
+async function deleteMessage(id){
+  if(!confirm("Delete this message?"))return;
+  const m=currentMessages.find(x=>String(x.id)===String(id));if(!m||String(m.uid)!==String(currentUid))return;
+  try{await db("messages/"+id,"DELETE");await refreshChatData();}
+  catch(e){alert("Could not delete message: "+e.message);}
 }
-
-function reactTo(id, emoji) {
-
-    sendAction({
-        action: "react",
-        message_id: id,
-        emoji: emoji
-    });
+function showUploadStatus(t){const el=document.getElementById("uploadStatus");el.textContent=t;el.style.display=t?"block":"none";}
+async function uploadFile(event){
+  const file=event.target.files[0];if(!file)return;
+  if(file.size>10*1024*1024){alert("Please select a file smaller than 10 MB.");event.target.value="";return;}
+  const resource=file.type.startsWith("image/")?"image":(file.type.startsWith("video/")||file.type.startsWith("audio/")?"video":"raw");
+  await uploadToCloudinary(file,resource,file.name,file.type);event.target.value="";
 }
-
-function editMessage(id) {
-
-    const msg = currentMessages.find(
-        m => String(m.id) === String(id)
-    );
-
-    if (!msg) return;
-
-    const updated = prompt(
-        "Edit your message:",
-        msg.message || ""
-    );
-
-    if (updated === null || !updated.trim()) return;
-
-    sendAction({
-        action: "edit",
-        message_id: id,
-        message: updated.trim()
-    });
+async function uploadToCloudinary(file,resource,name,type){
+  if(!cloudName||!uploadPreset){alert("Cloudinary configuration is missing.");return;}
+  showUploadStatus("Uploading "+name+"...");
+  const data=new FormData();data.append("file",file);data.append("upload_preset",uploadPreset);
+  try{
+    const response=await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resource}/upload`,{method:"POST",body:data});
+    const result=await response.json();if(!response.ok)throw new Error(result.error?.message||"Upload failed");
+    const payload={uid:currentUid,name:currentName,message:"",timestamp:Date.now(),reactions:{},read_by:{[currentUid]:true},
+      media:{url:result.secure_url,type,name}};
+    if(replyTo)payload.reply_to={id:replyTo.id||"",name:replyTo.name||"User",message:replyTo.message||""};
+    await db("messages","POST",payload);replyTo=null;updateReplyBar();await refreshChatData();
+    showUploadStatus("File sent successfully");setTimeout(()=>showUploadStatus(""),1600);
+  }catch(e){showUploadStatus("");alert("Upload error: "+e.message);}
 }
-
-function deleteMessage(id) {
-
-    if (!confirm("Delete this message?")) return;
-
-    sendAction({
-        action: "delete",
-        message_id: id
-    });
+async function startRecording(){
+  if(recording){mediaRecorder.stop();return;}
+  if(!navigator.mediaDevices?.getUserMedia){alert("Microphone recording is not supported.");return;}
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});audioChunks=[];
+    mediaRecorder=new MediaRecorder(stream);
+    mediaRecorder.ondataavailable=e=>{if(e.data.size)audioChunks.push(e.data);};
+    mediaRecorder.onstop=async()=>{
+      const blob=new Blob(audioChunks,{type:mediaRecorder.mimeType||"audio/webm"});
+      stream.getTracks().forEach(t=>t.stop());recording=false;document.getElementById("micButton").textContent="🎤";
+      await uploadToCloudinary(blob,"video","Voice message","audio/webm");
+    };
+    mediaRecorder.start();recording=true;document.getElementById("micButton").textContent="⏹️";
+  }catch(e){alert("Microphone permission required: "+e.message);}
 }
-
-async function uploadFile(event) {
-
-    const file = event.target.files[0];
-
-    if (!file) return;
-
-    if (file.size > 10 * 1024 * 1024) {
-
-        alert("Please select a file smaller than 10 MB.");
-
-        event.target.value = "";
-
-        return;
-    }
-
-    const resourceType =
-        file.type.startsWith("image/") ? "image" :
-        file.type.startsWith("video/") ||
-        file.type.startsWith("audio/") ? "video" : "raw";
-
-    await uploadToCloudinary(
-        file,
-        resourceType,
-        file.name,
-        file.type
-    );
-
-    event.target.value = "";
-}
-
-async function uploadToCloudinary(file, resourceType, fileName, fileType) {
-
-    if (!cloudName || !uploadPreset) {
-
-        alert("Cloudinary configuration is missing.");
-
-        return;
-    }
-
-    const data = new FormData();
-
-    data.append("file", file);
-    data.append("upload_preset", uploadPreset);
-
-    try {
-
-        const response = await fetch(
-            `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`,
-            {
-                method: "POST",
-                body: data
-            }
-        );
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(
-                result.error?.message || "Upload failed"
-            );
-        }
-
-        sendAction({
-            action: "media",
-            media: {
-                url: result.secure_url,
-                type: fileType,
-                name: fileName
-            },
-            caption: ""
-        });
-
-    } catch (error) {
-
-        alert("Upload error: " + error.message);
-    }
-}
-
-async function startRecording() {
-
-    if (recording) {
-        mediaRecorder.stop();
-        return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-
-        alert("Microphone recording is not supported.");
-
-        return;
-    }
-
-    try {
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true
-        });
-
-        audioChunks = [];
-
-        mediaRecorder = new MediaRecorder(stream);
-
-        mediaRecorder.ondataavailable = event => {
-
-            if (event.data.size) {
-                audioChunks.push(event.data);
-            }
-        };
-
-        mediaRecorder.onstop = async () => {
-
-            const blob = new Blob(audioChunks, {
-                type: mediaRecorder.mimeType || "audio/webm"
-            });
-
-            stream.getTracks().forEach(track => track.stop());
-
-            recording = false;
-
-            document.getElementById("micButton").textContent = "🎤";
-
-            await uploadToCloudinary(
-                blob,
-                "video",
-                "Voice message",
-                "audio/webm"
-            );
-        };
-
-        mediaRecorder.start();
-
-        recording = true;
-
-        document.getElementById("micButton").textContent = "⏹️";
-
-    } catch (error) {
-
-        alert("Microphone permission required: " + error.message);
-    }
-}
-
-window.addEventListener("message", event => {
-
-    const data = event.data;
-
-    if (data && data.type === "streamlit:render") {
-        updateUI(data.args || {});
-    }
+window.addEventListener("message",event=>{
+  const d=event.data;if(d&&d.type==="streamlit:render")updateUI(d.args||{});
 });
-
-window.parent.postMessage({
-    isStreamlitMessage: true,
-    type: "streamlit:componentReady",
-    apiVersion: 1
-}, "*");
-
-window.parent.postMessage({
-    isStreamlitMessage: true,
-    type: "streamlit:setFrameHeight",
-    height: 620
-}, "*");
+window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:componentReady",apiVersion:1},"*");
+window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:700},"*");
+window.addEventListener("beforeunload",()=>{
+  if(pollingTimer)clearInterval(pollingTimer);if(typingTimer)clearTimeout(typingTimer);
+  if(typingActive)updateTypingStatus(false);
+});
 </script>
-
 </body>
 </html>
